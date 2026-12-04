@@ -1,0 +1,2066 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Service Centers | AutoCare</title>
+<script>
+// AutoCare Shared Frontend State, Role-Based Auth Guard, Validation & Backend-Ready API Layer
+const AutoCare = (function () {
+    const CONFIG = {
+        USE_BACKEND: false, // Flip to true when FastAPI / Python backend is ready
+        API_BASE_URL: "http://127.0.0.1:8000/api",
+        SESSION_KEY: "autocare_session_v2",
+        USERS_KEY: "autocare_users_db_v2",
+        ADMIN_DB_KEY: "autocare_admin_db_v1"
+    };
+
+    // Dedicated Workshop Owner Login Credentials (Login ID / Gmail + Password)
+    const WORKSHOP_ACCOUNTS = [
+        { loginId: "WS-SPEED", email: "speedmotors2255@gmail.com", password: "Workshop@123", centerName: "Speed Motors", ownerName: "Speed Motors Manager" },
+        { loginId: "WS-RIDER", email: "riderg2025@gmail.com", password: "Workshop@123", centerName: "Rider Garage", ownerName: "Rider Garage Manager" },
+        { loginId: "WS-URBAN", email: "ubcarebike@gmail.com", password: "Workshop@123", centerName: "Urban Bike Care", ownerName: "Urban Bike Care Manager" },
+        { loginId: "WS-THROTTLE", email: "thrworks@gmail.com", password: "Workshop@123", centerName: "Throttle Works", ownerName: "Throttle Works Manager" },
+        { loginId: "WS-HIGHWAY", email: "hbpvypin@gmail.com", password: "Workshop@123", centerName: "Highway Bike Point", ownerName: "Highway Bike Point Manager" },
+        { loginId: "WS-REVZONE", email: "revzonec@gmail.com", password: "Workshop@123", centerName: "Rev Zone", ownerName: "Rev Zone Manager" }
+    ];
+
+    const ALLOWED_EMAIL_DOMAINS = [
+        "gmail.com",
+        "rediffmail.com",
+        "rediff.com",
+        "yahoo.com",
+        "yahoo.co.in",
+        "yahoo.in",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "icloud.com",
+        "proton.me",
+        "protonmail.com",
+        "zoho.com",
+        "autocare.in"
+    ];
+
+    function validateEmail(email) {
+        const clean = (email || "").trim().toLowerCase();
+        if (!clean) {
+            return { valid: false, message: "Email address is required." };
+        }
+        const basicRegex = /^[a-zA-Z0-9._%+-]+@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})$/;
+        const match = clean.match(basicRegex);
+        if (!match) {
+            return { valid: false, message: "Enter a valid email format (e.g. name@gmail.com or name@rediffmail.com)." };
+        }
+        const domain = match[1];
+        if (!ALLOWED_EMAIL_DOMAINS.includes(domain)) {
+            return {
+                valid: false,
+                message: `Unsupported email provider (@${domain}). Use Gmail, Rediffmail, Yahoo, Outlook, iCloud, or Zoho.`
+            };
+        }
+        return { valid: true, message: "Valid email address." };
+    }
+
+    function checkPasswordRules(password) {
+        const pwd = password || "";
+        return {
+            minLength: pwd.length >= 8,
+            hasUpper: /[A-Z]/.test(pwd),
+            hasLower: /[a-z]/.test(pwd),
+            hasNumber: /[0-9]/.test(pwd),
+            hasSpecial: /[^A-Za-z0-9\s]/.test(pwd),
+            get isValid() {
+                return this.minLength && this.hasUpper && this.hasLower && this.hasNumber && this.hasSpecial;
+            }
+        };
+    }
+
+    function renderPasswordChecklistHTML(password) {
+        const pwd = password || "";
+        if (!pwd) return "";
+        const status = checkPasswordRules(pwd);
+        if (status.isValid) return "";
+
+        const passedCount = [
+            status.minLength,
+            status.hasUpper,
+            status.hasLower,
+            status.hasNumber,
+            status.hasSpecial
+        ].filter(Boolean).length;
+
+        const levels = [
+            { label: "Very Weak", color: "#ff4d4f", width: "20%" },
+            { label: "Weak", color: "#ff7a45", width: "40%" },
+            { label: "Fair", color: "#ffa940", width: "60%" },
+            { label: "Almost There", color: "#ffc53d", width: "80%" }
+        ];
+        const tier = levels[Math.max(0, Math.min(passedCount - 1, 3))];
+
+        const pill = (met, text) => `
+            <span style="
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                padding: 4px 9px;
+                border-radius: 999px;
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.2px;
+                background: ${met ? 'rgba(40, 107, 64, 0.22)' : 'rgba(255, 255, 255, 0.04)'};
+                border: 1px solid ${met ? 'rgba(139, 227, 164, 0.45)' : 'rgba(255, 255, 255, 0.12)'};
+                color: ${met ? '#8be3a4' : '#9e9e9e'};
+                transition: all 0.2s ease;
+            ">
+                <span style="font-size: 10px;">${met ? '✓' : '○'}</span>
+                <span>${text}</span>
+            </span>
+        `;
+
+        return `
+            <div style="
+                background: rgba(255, 255, 255, 0.07); backdrop-filter: blur(18px);
+                border: 1px solid rgba(255, 255, 255, 0.18);
+                border-radius: 14px;
+                padding: 12px 14px;
+                margin-top: 10px;
+                box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+            ">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px;">
+                    <span style="font-size:11px; color:#999; font-weight:600; letter-spacing:0.4px;">PASSWORD STRENGTH</span>
+                    <span style="font-size:11px; font-weight:bold; color:${tier.color};">${tier.label}</span>
+                </div>
+
+                <div style="height:4px; background:#252525; border-radius:4px; overflow:hidden; margin-bottom:11px;">
+                    <div style="height:100%; width:${tier.width}; background:${tier.color}; border-radius:4px; transition:width 0.25s ease, background 0.25s ease;"></div>
+                </div>
+
+                <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                    ${pill(status.minLength, "8+ chars")}
+                    ${pill(status.hasUpper, "Uppercase (A–Z)")}
+                    ${pill(status.hasLower, "Lowercase (a–z)")}
+                    ${pill(status.hasNumber, "Number (0–9)")}
+                    ${pill(status.hasSpecial, "Symbol (!@#$)")}
+                </div>
+            </div>
+        `;
+    }
+
+    const DEFAULT_ADMIN_DATA = {
+        centers: [
+            {
+                name: "Speed Motors",
+                location: "Vyttila, Kochi",
+                address: "Near Vyttila Hub, Vyttila",
+                phone: "9895989566",
+                email: "speedmotors2255@gmail.com",
+                loginId: "WS-SPEED",
+                rating: "4.8",
+                availability: "available",
+                status: "Verified",
+                image: "https://www.royalenfield.com/content/dam/royal-enfield/wallpaper/2025/february/thumb/feb-452X264.jpg"
+            },
+            {
+                name: "Rider Garage",
+                location: "Eroor, Kochi",
+                address: "Near Azad Park, Eroor",
+                phone: "9947574190",
+                email: "riderg2025@gmail.com",
+                loginId: "WS-RIDER",
+                rating: "4.6",
+                availability: "available",
+                status: "Verified",
+                image: "https://www.royalenfield.com/content/dam/royal-enfield/wallpaper/2023/january/thumb/january-452X264.jpg"
+            },
+            {
+                name: "Urban Bike Care",
+                location: "Kureekad, Kochi",
+                address: "Near Railway Gate, Kureekad",
+                phone: "7907650525",
+                email: "ubcarebike@gmail.com",
+                loginId: "WS-URBAN",
+                rating: "4.7",
+                availability: "limited",
+                status: "Verified",
+                image: "https://www.royalenfield.com/content/dam/royal-enfield/united-kingdom/our-world/wallpaper/2020/may/thumb/May.jpg"
+            },
+            {
+                name: "Throttle Works",
+                location: "Edappally, Kochi",
+                address: "Opp. Lulu Mall, Edappally",
+                phone: "8585902567",
+                email: "thrworks@gmail.com",
+                loginId: "WS-THROTTLE",
+                rating: "4.5",
+                availability: "available",
+                status: "Verified",
+                image: "https://images.unsplash.com/photo-1721896083515-e750eded4e5d?w=600&auto=format&fit=crop&q=60"
+            },
+            {
+                name: "Highway Bike Point",
+                location: "Vypin, Kochi",
+                address: "Near Vypin Ferry, Vypin",
+                phone: "9074122857",
+                email: "hbpvypin@gmail.com",
+                loginId: "WS-HIGHWAY",
+                rating: "4.4",
+                availability: "limited",
+                status: "Verified",
+                image: "https://images.unsplash.com/photo-1558980664-3a031cf67ea8?auto=format&fit=crop&w=800&q=80"
+            },
+            {
+                name: "Rev Zone",
+                location: "Chottanikkara, Kochi",
+                address: "Near Chottanikkara Temple, Chottanikkara",
+                phone: "8129676750",
+                email: "revzonec@gmail.com",
+                loginId: "WS-REVZONE",
+                rating: "4.9",
+                availability: "available",
+                status: "Verified",
+                image: "https://images.unsplash.com/photo-1568772585407-9361f9bf3a87?w=600&auto=format&fit=crop&q=60"
+            }
+        ],
+        services: [
+            { center: "Speed Motors", name: "General Bike Service", category: "general", duration: "2.5 Hours", price: 800, status: "Active" },
+            { center: "Speed Motors", name: "Engine Oil Change", category: "oil", duration: "45 Mins", price: 500, status: "Active" },
+            { center: "Speed Motors", name: "Brake & Tyre Inspection", category: "brake", duration: "1 Hour", price: 700, status: "Active" },
+            { center: "Speed Motors", name: "Engine Diagnostics", category: "engine", duration: "1.5 Hours", price: 1000, status: "Active" },
+            { center: "Rider Garage", name: "General Bike Service", category: "general", duration: "2 Hours", price: 800, status: "Active" },
+            { center: "Rider Garage", name: "Engine Oil Change", category: "oil", duration: "45 Mins", price: 500, status: "Active" },
+            { center: "Rider Garage", name: "Brake & Tyre Inspection", category: "brake", duration: "1 Hour", price: 700, status: "Active" },
+            { center: "Urban Bike Care", name: "General Bike Service", category: "general", duration: "2.5 Hours", price: 800, status: "Active" },
+            { center: "Urban Bike Care", name: "Brake & Tyre Inspection", category: "brake", duration: "1 Hour", price: 700, status: "Active" },
+            { center: "Urban Bike Care", name: "Engine Diagnostics", category: "engine", duration: "1.5 Hours", price: 1000, status: "Active" },
+            { center: "Throttle Works", name: "General Bike Service", category: "general", duration: "2.5 Hours", price: 850, status: "Active" },
+            { center: "Throttle Works", name: "Engine Oil Change", category: "oil", duration: "45 Mins", price: 550, status: "Active" },
+            { center: "Throttle Works", name: "Engine Diagnostics", category: "engine", duration: "1.5 Hours", price: 1000, status: "Active" },
+            { center: "Highway Bike Point", name: "General Bike Service", category: "general", duration: "2 Hours", price: 750, status: "Active" },
+            { center: "Highway Bike Point", name: "Brake & Tyre Inspection", category: "brake", duration: "1 Hour", price: 650, status: "Active" },
+            { center: "Highway Bike Point", name: "Engine Oil Change", category: "oil", duration: "45 Mins", price: 500, status: "Active" },
+            { center: "Rev Zone", name: "General Bike Service", category: "general", duration: "2.5 Hours", price: 850, status: "Active" },
+            { center: "Rev Zone", name: "Engine Oil Change", category: "oil", duration: "45 Mins", price: 550, status: "Active" },
+            { center: "Rev Zone", name: "Brake & Tyre Inspection", category: "brake", duration: "1 Hour", price: 750, status: "Active" },
+            { center: "Rev Zone", name: "Engine Diagnostics", category: "engine", duration: "1.5 Hours", price: 1100, status: "Active" }
+        ],
+        users: [
+            { id: "USR-101", name: "Arjun Nair", role: "Bike Owner", phone: "9847011223", status: "Active" },
+            { id: "USR-102", name: "Meera Menon", role: "Bike Owner", phone: "9447123456", status: "Active" },
+            { id: "USR-103", name: "Speed Motors Manager", role: "Service Center", phone: "9895989566", status: "Active" },
+            { id: "USR-104", name: "Rev Zone Manager", role: "Service Center", phone: "8129676750", status: "Active" }
+        ],
+        vehicles: [
+            { reg: "KL-07-DC-4190", model: "Royal Enfield Hunter 350", owner: "Arjun Nair", odometer: 11840, lastService: "2026-10-14" },
+            { reg: "KL-07-BX-8821", model: "Yamaha FZ-S V4", owner: "Arjun Nair", odometer: 6210, lastService: "2026-08-22" },
+            { reg: "KL-07-CA-9012", model: "TVS Jupiter 125", owner: "Meera Menon", odometer: 8450, lastService: "2026-12-01" },
+            { reg: "KL-39-B-1120", model: "KTM Duke 250", owner: "Devika Raj", odometer: 14100, lastService: "2026-09-19" }
+        ]
+    };
+
+    function getAdminData() {
+        try {
+            const raw = localStorage.getItem(CONFIG.ADMIN_DB_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && Array.isArray(parsed.centers) && Array.isArray(parsed.services)) {
+                    return parsed;
+                }
+            }
+        } catch (e) {}
+        const fresh = JSON.parse(JSON.stringify(DEFAULT_ADMIN_DATA));
+        saveAdminData(fresh);
+        return fresh;
+    }
+
+    function saveAdminData(data) {
+        try {
+            localStorage.setItem(CONFIG.ADMIN_DB_KEY, JSON.stringify(data));
+        } catch (e) {}
+    }
+
+    function resetAdminData() {
+        const fresh = JSON.parse(JSON.stringify(DEFAULT_ADMIN_DATA));
+        saveAdminData(fresh);
+        return fresh;
+    }
+
+    function getServiceCenters() {
+        return getAdminData().centers;
+    }
+
+    function getServicesForCenter(centerName) {
+        const all = getAdminData().services.filter(s => s.status === "Active");
+        if (!centerName) return all;
+        const matched = all.filter(s => s.center.toLowerCase() === centerName.toLowerCase());
+        return matched.length > 0 ? matched : all.slice(0, 4);
+    }
+
+    function getAllActiveServices() {
+        return getAdminData().services.filter(s => s.status === "Active");
+    }
+
+    function getSession() {
+        try {
+            return JSON.parse(sessionStorage.getItem(CONFIG.SESSION_KEY) || "null");
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function setSession(userObj) {
+        sessionStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify(userObj));
+    }
+
+    function logout() {
+        sessionStorage.removeItem(CONFIG.SESSION_KEY);
+        window.location.href = "index.html";
+    }
+
+    function getAllUsers() {
+        try {
+            return JSON.parse(localStorage.getItem(CONFIG.USERS_KEY) || "{}");
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function saveAllUsers(db) {
+        localStorage.setItem(CONFIG.USERS_KEY, JSON.stringify(db));
+    }
+
+    function getUserRecord() {
+        const session = getSession();
+        if (!session || session.role !== "user") return null;
+        const db = getAllUsers();
+        const key = session.accountKey || session.email || session.name.toLowerCase();
+        if (!db[key]) {
+            db[key] = {
+                name: session.name,
+                email: session.email || "",
+                phone: session.phone || "",
+                bikes: [],
+                bookings: [],
+                reminders: [
+                    { title: "Chain Cleaning & Lubrication", note: "Recommended every 500 km of riding" },
+                    { title: "Tyre Pressure & Brake Pad Check", note: "Monthly safety inspection" }
+                ]
+            };
+            saveAllUsers(db);
+        }
+        return db[key];
+    }
+
+    function updateUserRecord(mutatorFn) {
+        const session = getSession();
+        if (!session || session.role !== "user") return null;
+        const db = getAllUsers();
+        const key = session.accountKey || session.email || session.name.toLowerCase();
+        const rec = getUserRecord();
+        mutatorFn(rec);
+        db[key] = rec;
+        saveAllUsers(db);
+        return rec;
+    }
+
+    // Separate Workshop Owner Login (by Login ID e.g. WS-SPEED or Gmail e.g. speedmotors2255@gmail.com)
+    async function workshopLogin(loginIdOrGmail, password) {
+        const rawId = (loginIdOrGmail || "").trim();
+        const lowerId = rawId.toLowerCase();
+        const upperId = rawId.toUpperCase();
+        const cleanPass = (password || "").trim();
+
+        if (!rawId || !cleanPass) {
+            return { ok: false, message: "Please enter your Workshop Login ID or Gmail and password." };
+        }
+
+        const matchedWs = WORKSHOP_ACCOUNTS.find(
+            w => w.loginId.toUpperCase() === upperId || w.email.toLowerCase() === lowerId
+        );
+
+        // Also check any custom centers added in Admin Dashboard if matching email/loginId
+        const adminCenters = getServiceCenters();
+        const matchedAdminCenter = adminCenters.find(
+            c => (c.loginId && c.loginId.toUpperCase() === upperId) || (c.email && c.email.toLowerCase() === lowerId)
+        );
+
+        if (matchedWs) {
+            if (matchedWs.password !== cleanPass) {
+                return { ok: false, message: "Incorrect password for this Workshop Owner account." };
+            }
+            setSession({
+                role: "workshop",
+                loginId: matchedWs.loginId,
+                centerName: matchedWs.centerName,
+                name: matchedWs.ownerName,
+                email: matchedWs.email
+            });
+            return { ok: true, role: "workshop", centerName: matchedWs.centerName };
+        }
+
+        if (matchedAdminCenter) {
+            const expectedPass = matchedAdminCenter.password || "Workshop@123";
+            if (expectedPass !== cleanPass) {
+                return { ok: false, message: "Incorrect password for this Workshop Owner account." };
+            }
+            setSession({
+                role: "workshop",
+                loginId: matchedAdminCenter.loginId || "WS-CUSTOM",
+                centerName: matchedAdminCenter.name,
+                name: matchedAdminCenter.name + " Manager",
+                email: matchedAdminCenter.email
+            });
+            return { ok: true, role: "workshop", centerName: matchedAdminCenter.name };
+        }
+
+        return {
+            ok: false,
+            message: "Access denied. Invalid Workshop Login ID or Gmail. Normal rider accounts cannot access the Workshop Dashboard."
+        };
+    }
+
+    // Rider / Admin Login with Name or Email
+    async function login(identifier, password) {
+        const rawId = identifier.trim();
+        const lowerId = rawId.toLowerCase();
+        const cleanPass = password.trim();
+
+        // Hidden Admin Check
+        if (lowerId === "admin@autocare.in" || lowerId === "admin") {
+            if (cleanPass === "admin123") {
+                setSession({ role: "admin", name: "Administrator", email: "admin@autocare.in" });
+                return { ok: true, role: "admin" };
+            }
+            return { ok: false, message: "Invalid Name/Email or password." };
+        }
+
+        // Prevent workshop accounts from logging in as normal riders
+        const isWorkshopAccount = WORKSHOP_ACCOUNTS.some(
+            w => w.loginId.toLowerCase() === lowerId || w.email.toLowerCase() === lowerId
+        );
+        if (isWorkshopAccount) {
+            return {
+                ok: false,
+                message: "This is a Workshop Owner account. Please use the Workshop Owner Login tab."
+            };
+        }
+
+        if (!rawId || !cleanPass) {
+            return { ok: false, message: "Please enter your Name/Email and password." };
+        }
+
+        const isEmail = lowerId.includes("@");
+        if (isEmail) {
+            const emailCheck = validateEmail(lowerId);
+            if (!emailCheck.valid) {
+                return { ok: false, message: emailCheck.message };
+            }
+        }
+
+        const db = getAllUsers();
+        let matchedKey = null;
+        if (db[lowerId]) {
+            matchedKey = lowerId;
+        } else {
+            for (const [k, user] of Object.entries(db)) {
+                if (user.name && user.name.trim().toLowerCase() === lowerId) {
+                    matchedKey = k;
+                    break;
+                }
+            }
+        }
+
+        const existing = matchedKey ? db[matchedKey] : null;
+        if (existing && existing.password && existing.password !== cleanPass) {
+            return { ok: false, message: "Incorrect password for this account." };
+        }
+
+        const accountKey = matchedKey || lowerId;
+        const name = existing ? existing.name : (isEmail ? rawId.split("@")[0] : rawId);
+        const email = existing ? existing.email : (isEmail ? lowerId : "");
+        const phone = existing ? existing.phone : "";
+
+        if (!existing) {
+            db[accountKey] = {
+                name,
+                email,
+                phone,
+                password: cleanPass,
+                bikes: [],
+                bookings: [],
+                reminders: [
+                    { title: "Chain Cleaning & Lubrication", note: "Recommended every 500 km of riding" }
+                ]
+            };
+            saveAllUsers(db);
+        }
+
+        setSession({ role: "user", accountKey, name, email, phone });
+        return { ok: true, role: "user" };
+    }
+
+    async function register(name, phone, email, password) {
+        const cleanName = name.trim();
+        const cleanEmail = email.trim().toLowerCase();
+        const cleanPass = password.trim();
+
+        if (cleanName.length < 2) {
+            return { ok: false, message: "Please enter your full name (at least 2 characters)." };
+        }
+        if (cleanEmail === "admin@autocare.in" || cleanName.toLowerCase() === "admin") {
+            return { ok: false, message: "This name or email address is reserved." };
+        }
+        if (WORKSHOP_ACCOUNTS.some(w => w.email.toLowerCase() === cleanEmail)) {
+            return { ok: false, message: "This Gmail belongs to a registered Workshop Owner." };
+        }
+
+        const emailCheck = validateEmail(cleanEmail);
+        if (!emailCheck.valid) {
+            return { ok: false, message: emailCheck.message };
+        }
+
+        const pwdCheck = checkPasswordRules(cleanPass);
+        if (!pwdCheck.isValid) {
+            return { ok: false, message: "Password does not meet the requirements shown below." };
+        }
+
+        const accountKey = cleanEmail;
+        const db = getAllUsers();
+        db[accountKey] = {
+            name: cleanName,
+            email: cleanEmail,
+            phone: phone.trim(),
+            password: cleanPass,
+            bikes: [],
+            bookings: [],
+            reminders: [
+                { title: "First Periodic Inspection", note: "Keep your motorcycle service log updated" }
+            ]
+        };
+        saveAllUsers(db);
+        setSession({ role: "user", accountKey, name: cleanName, email: cleanEmail, phone: phone.trim() });
+        return { ok: true, role: "user" };
+    }
+
+    function getBikes() {
+        const rec = getUserRecord();
+        return rec ? rec.bikes : [];
+    }
+
+    function addBike(bike) {
+        return updateUserRecord(rec => {
+            rec.bikes.push({
+                id: "bike-" + Date.now(),
+                name: bike.name,
+                category: bike.category || "MOTORCYCLE",
+                registration: bike.registration.toUpperCase(),
+                year: bike.year,
+                odometer: Number(bike.odometer) || 0,
+                lastService: bike.lastService || ""
+            });
+        });
+    }
+
+    function updateBikeOdometer(bikeId, newOdo) {
+        return updateUserRecord(rec => {
+            const target = rec.bikes.find(b => b.id === bikeId) || rec.bikes[0];
+            if (target) target.odometer = Number(newOdo);
+        });
+    }
+
+    function removeBike(bikeId) {
+        return updateUserRecord(rec => {
+            rec.bikes = rec.bikes.filter(b => b.id !== bikeId);
+        });
+    }
+
+    function getBookings() {
+        const rec = getUserRecord();
+        return rec ? rec.bookings : [];
+    }
+
+    // Aggregate all bookings across all users (for Workshop Owner Dashboard)
+    function getAllSystemBookings(centerFilter) {
+        const db = getAllUsers();
+        let all = [];
+        Object.values(db).forEach(u => {
+            if (Array.isArray(u.bookings)) {
+                all = all.concat(u.bookings);
+            }
+        });
+        if (centerFilter) {
+            return all.filter(b => b.center && b.center.toLowerCase() === centerFilter.toLowerCase());
+        }
+        return all;
+    }
+
+    function createBooking(booking) {
+        const id = "AC-" + Date.now().toString().slice(-6);
+        const record = {
+            id,
+            ...booking,
+            status: "In Progress",
+            createdAt: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+        };
+        updateUserRecord(rec => {
+            rec.bookings.unshift(record);
+        });
+        return record;
+    }
+
+    function completeBooking(bookingId) {
+        updateUserRecord(rec => {
+            const b = rec.bookings.find(item => item.id === bookingId);
+            if (b) b.status = "Completed";
+        });
+    }
+
+    function getReminders() {
+        const rec = getUserRecord();
+        return rec ? rec.reminders : [];
+    }
+
+    function addReminder(title, note) {
+        updateUserRecord(rec => {
+            rec.reminders.unshift({ title, note: note || "Custom rider reminder • Added today" });
+        });
+    }
+
+    function initHeader(containerId = "headerAuth") {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const session = getSession();
+        if (session) {
+            if (session.role === "workshop") {
+                el.innerHTML = `
+                    <span style="color:#ffb870; font-size:13px; font-weight:bold;">🔧 ${session.centerName}</span>
+                    <a href="center-dashboard.html" class="btn" style="padding:10px 15px; font-size:13px;">Workshop Portal</a>
+                    <button type="button" onclick="AutoCare.logout()" style="background:transparent; border:1px solid #555; color:#ccc; padding:9px 12px; border-radius:5px; font-size:12px; cursor:pointer;">Logout</button>
+                `;
+            } else {
+                el.innerHTML = `
+                    <span style="color:#8be3a4; font-size:13px; font-weight:bold;">● ${session.name}</span>
+                    <a href="book-service.html" class="btn" style="padding:10px 15px; font-size:13px;">Book Service</a>
+                    <button type="button" onclick="AutoCare.logout()" style="background:transparent; border:1px solid #555; color:#ccc; padding:9px 12px; border-radius:5px; font-size:12px; cursor:pointer;">Logout</button>
+                `;
+            }
+        } else {
+            el.innerHTML = `
+                <a href="login.html" class="btn btn-outline" style="padding:10px 15px; font-size:13px;">Login</a>
+                <a href="book-service.html" class="btn" style="padding:10px 15px; font-size:13px;">Book Service</a>
+            `;
+        }
+    }
+
+    // Strict Workshop Owner Guard for center-dashboard.html (Blocks normal users!)
+    function requireWorkshopOwner(onSuccess) {
+        const session = getSession();
+        if (session && session.role === "workshop") {
+            initHeader();
+            if (typeof onSuccess === "function") onSuccess(session);
+            return;
+        }
+
+        const isNormalUser = session && session.role === "user";
+
+        const overlay = document.createElement("div");
+        overlay.id = "acWorkshopAuthOverlay";
+        overlay.style.cssText = `
+            position: fixed; inset: 0; z-index: 9999;
+            background: rgba(5, 5, 5, 0.92); backdrop-filter: blur(8px);
+            display: flex; align-items: center; justify-content: center; padding: 16px;
+            overflow-y: auto;
+        `;
+
+        overlay.innerHTML = `
+            <div style="background:#1b1b1b; border:1px solid #444; border-radius:10px; padding:30px; width:min(450px, 100%); color:white; font-family:Arial,sans-serif; margin:auto;">
+                <div style="color:#ff6b00; font-size:11px; font-weight:bold; letter-spacing:2px; margin-bottom:6px;">WORKSHOP OWNER ACCESS ONLY</div>
+                <h2 style="font-size:24px; margin-bottom:8px;">Service Center Portal Login</h2>
+                <p style="color:#aaa; font-size:13px; margin-bottom:16px;">
+                    Restricted to authorized Workshop Owners. Enter your assigned <strong>Workshop Login ID</strong> or <strong>Registered Gmail</strong>.
+                </p>
+
+                ${isNormalUser ? `
+                    <div style="background:#362412; border:1px solid #7a4b1d; color:#ffca99; padding:11px 12px; border-radius:6px; font-size:12px; margin-bottom:14px;">
+                        ⚠️ You are currently logged in as a normal rider (<strong>${session.name}</strong>). Normal users cannot access the Workshop Dashboard. Please sign in with a Workshop Owner ID &amp; Gmail below.
+                    </div>
+                ` : ""}
+
+                <div id="wsPopError" style="display:none; background:#361818; border:1px solid #752b2b; color:#ff9c9c; padding:10px; border-radius:5px; font-size:12px; margin-bottom:14px;"></div>
+
+                <form id="wsPopLoginForm">
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Workshop Login ID or Gmail *</label>
+                    <input type="text" id="wsPopId" required placeholder="e.g. WS-SPEED or speedmotors2255@gmail.com" style="width:100%; padding:12px; background:#101010; border:1px solid #444; border-radius:5px; color:white; margin-bottom:12px;">
+
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Workshop Password *</label>
+                    <input type="password" id="wsPopPass" required placeholder="Enter workshop password" style="width:100%; padding:12px; background:#101010; border:1px solid #444; border-radius:5px; color:white; margin-bottom:16px;">
+
+                    <button type="submit" style="width:100%; padding:13px; background:#ff6b00; color:white; border:none; border-radius:5px; font-weight:bold; cursor:pointer; font-size:14px;">Access Workshop Dashboard →</button>
+                </form>
+
+
+                <div style="display:flex; justify-content:space-between; margin-top:16px; font-size:12px;">
+                    <a href="index.html" style="color:#999; text-decoration:none;">← Return to Home</a>
+                    <a href="login.html?tab=workshop" style="color:#ff6b00; text-decoration:none;">Open Full Login Page →</a>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        document.getElementById("wsPopLoginForm").onsubmit = async (e) => {
+            e.preventDefault();
+            const res = await workshopLogin(
+                document.getElementById("wsPopId").value,
+                document.getElementById("wsPopPass").value
+            );
+            if (!res.ok) {
+                const errEl = document.getElementById("wsPopError");
+                errEl.textContent = res.message;
+                errEl.style.display = "block";
+                return;
+            }
+            overlay.remove();
+            initHeader();
+            if (typeof onSuccess === "function") onSuccess(getSession());
+        };
+    }
+
+    function requireUser(onSuccess) {
+        const session = getSession();
+        if (session && session.role === "user") {
+            initHeader();
+            if (typeof onSuccess === "function") onSuccess(session);
+            return;
+        }
+        if (session && session.role === "admin") {
+            window.location.href = "admin-dashboard.html";
+            return;
+        }
+        if (session && session.role === "workshop") {
+            window.location.href = "center-dashboard.html";
+            return;
+        }
+
+        const overlay = document.createElement("div");
+        overlay.id = "acAuthOverlay";
+        overlay.style.cssText = `
+            position: fixed; inset: 0; z-index: 9999;
+            background: rgba(5, 5, 5, 0.88); backdrop-filter: blur(6px);
+            display: flex; align-items: center; justify-content: center; padding: 16px;
+            overflow-y: auto;
+        `;
+
+        overlay.innerHTML = `
+            <div style="background:#1b1b1b; border:1px solid #383838; border-radius:10px; padding:28px; width:min(440px, 100%); color:white; font-family:Arial,sans-serif; margin:auto;">
+                <div style="color:#ff6b00; font-size:11px; font-weight:bold; letter-spacing:2px; margin-bottom:6px;">LOGIN REQUIRED</div>
+                <h2 id="popTitle" style="font-size:23px; margin-bottom:6px;">Login to Your Account</h2>
+                <p id="popSub" style="color:#aaa; font-size:13px; margin-bottom:16px;">Log in with your Name or Email (Gmail, Rediffmail, Yahoo, Outlook) to continue.</p>
+
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px;">
+                    <button type="button" id="popLoginTab" style="padding:10px; background:#ff6b00; color:white; border:none; border-radius:5px; font-weight:bold; cursor:pointer;">Login</button>
+                    <button type="button" id="popSignInTab" style="padding:10px; background:#121212; color:#ccc; border:1px solid #3a3a3a; border-radius:5px; font-weight:bold; cursor:pointer;">Sign In</button>
+                </div>
+
+                <div id="popError" style="display:none; background:#361818; border:1px solid #752b2b; color:#ff9c9c; padding:10px; border-radius:5px; font-size:12px; margin-bottom:14px;"></div>
+
+                <form id="popLoginForm">
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Name or Email</label>
+                    <input type="text" id="popIdentifier" required placeholder="e.g. Arjun or arjun@gmail.com" style="width:100%; padding:11px; background:#101010; border:1px solid #444; border-radius:5px; color:white; margin-bottom:4px;">
+                    <div id="popLoginEmailHint" style="font-size:11px; margin-bottom:10px; min-height:15px;"></div>
+
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Password</label>
+                    <input type="password" id="popPass" required placeholder="Enter password" style="width:100%; padding:11px; background:#101010; border:1px solid #444; border-radius:5px; color:white;">
+
+                    <button type="submit" style="width:100%; padding:12px; background:#ff6b00; color:white; border:none; border-radius:5px; font-weight:bold; cursor:pointer; margin-top:16px;">Login →</button>
+                </form>
+
+                <form id="popRegisterForm" style="display:none;">
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Full Name</label>
+                    <input type="text" id="popRegName" required placeholder="Enter your full name" style="width:100%; padding:11px; background:#101010; border:1px solid #444; border-radius:5px; color:white; margin-bottom:10px;">
+
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Phone Number</label>
+                    <input type="tel" id="popRegPhone" required pattern="[0-9]{10}" maxlength="10" placeholder="10-digit number" style="width:100%; padding:11px; background:#101010; border:1px solid #444; border-radius:5px; color:white; margin-bottom:10px;">
+
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Email Address (Gmail, Rediffmail, Yahoo, Outlook)</label>
+                    <input type="email" id="popRegEmail" required placeholder="e.g. name@gmail.com or name@rediffmail.com" style="width:100%; padding:11px; background:#101010; border:1px solid #444; border-radius:5px; color:white;">
+                    <div id="popRegEmailHint" style="font-size:11px; margin-top:4px; margin-bottom:10px; min-height:15px;"></div>
+
+                    <label style="display:block; font-size:12px; color:#ccc; margin-bottom:5px;">Create Password</label>
+                    <input type="password" id="popRegPass" required placeholder="Create a strong password" style="width:100%; padding:11px; background:#101010; border:1px solid #444; border-radius:5px; color:white;">
+                    <div id="popRegPwdChecklist"></div>
+
+                    <button type="submit" style="width:100%; padding:12px; background:#ff6b00; color:white; border:none; border-radius:5px; font-weight:bold; cursor:pointer; margin-top:14px;">Sign In & Continue →</button>
+                </form>
+
+                <div style="text-align:center; margin-top:14px;">
+                    <a href="index.html" style="color:#999; font-size:12px; text-decoration:none;">← Return to Home Page</a>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const loginTab = document.getElementById("popLoginTab");
+        const signInTab = document.getElementById("popSignInTab");
+        const loginForm = document.getElementById("popLoginForm");
+        const regForm = document.getElementById("popRegisterForm");
+        const errBox = document.getElementById("popError");
+
+        const popIdentifier = document.getElementById("popIdentifier");
+        const popLoginEmailHint = document.getElementById("popLoginEmailHint");
+        const popPass = document.getElementById("popPass");
+
+        const popRegEmail = document.getElementById("popRegEmail");
+        const popRegEmailHint = document.getElementById("popRegEmailHint");
+        const popRegPass = document.getElementById("popRegPass");
+        const popRegPwdChecklist = document.getElementById("popRegPwdChecklist");
+
+        popIdentifier.addEventListener("input", () => {
+            const val = popIdentifier.value.trim();
+            if (!val) {
+                popLoginEmailHint.textContent = "";
+                return;
+            }
+            if (val.includes("@")) {
+                const res = validateEmail(val);
+                popLoginEmailHint.textContent = (res.valid ? "✓ " : "✗ ") + res.message;
+                popLoginEmailHint.style.color = res.valid ? "#8be3a4" : "#ff9c9c";
+            } else {
+                popLoginEmailHint.textContent = "✓ Logging in with display name";
+                popLoginEmailHint.style.color = "#8be3a4";
+            }
+        });
+
+        popRegEmail.addEventListener("input", () => {
+            const val = popRegEmail.value.trim();
+            if (!val) {
+                popRegEmailHint.textContent = "";
+                return;
+            }
+            const res = validateEmail(val);
+            popRegEmailHint.textContent = (res.valid ? "✓ " : "✗ ") + res.message;
+            popRegEmailHint.style.color = res.valid ? "#8be3a4" : "#ff9c9c";
+        });
+
+        popRegPass.addEventListener("input", () => {
+            popRegPwdChecklist.innerHTML = renderPasswordChecklistHTML(popRegPass.value);
+        });
+
+        loginTab.onclick = () => {
+            loginTab.style.background = "#ff6b00"; loginTab.style.color = "white"; loginTab.style.border = "none";
+            signInTab.style.background = "#121212"; signInTab.style.color = "#ccc"; signInTab.style.border = "1px solid #3a3a3a";
+            loginForm.style.display = "block"; regForm.style.display = "none"; errBox.style.display = "none";
+            document.getElementById("popTitle").textContent = "Login to Your Account";
+        };
+
+        signInTab.onclick = () => {
+            signInTab.style.background = "#ff6b00"; signInTab.style.color = "white"; signInTab.style.border = "none";
+            loginTab.style.background = "#121212"; loginTab.style.color = "#ccc"; loginTab.style.border = "1px solid #3a3a3a";
+            loginForm.style.display = "none"; regForm.style.display = "block"; errBox.style.display = "none";
+            document.getElementById("popTitle").textContent = "Sign In (New Account)";
+        };
+
+        loginForm.onsubmit = async (e) => {
+            e.preventDefault();
+            const res = await login(popIdentifier.value, popPass.value);
+            if (!res.ok) {
+                errBox.textContent = res.message;
+                errBox.style.display = "block";
+                return;
+            }
+            if (res.role === "admin") {
+                window.location.href = "admin-dashboard.html";
+                return;
+            }
+            overlay.remove();
+            initHeader();
+            if (typeof onSuccess === "function") onSuccess(getSession());
+        };
+
+        regForm.onsubmit = async (e) => {
+            e.preventDefault();
+            popRegPwdChecklist.innerHTML = renderPasswordChecklistHTML(popRegPass.value);
+            const res = await register(
+                document.getElementById("popRegName").value,
+                document.getElementById("popRegPhone").value,
+                popRegEmail.value,
+                popRegPass.value
+            );
+            if (!res.ok) {
+                errBox.textContent = res.message;
+                errBox.style.display = "block";
+                return;
+            }
+            overlay.remove();
+            initHeader();
+            if (typeof onSuccess === "function") onSuccess(getSession());
+        };
+    }
+
+    // Dark-Themed Interactive Calendar Pop-Up + Manual Typing Enhancer for all Date Inputs
+    function initDatePickers() {
+        if (document.getElementById("ac-datepicker-styles")) return;
+
+        const style = document.createElement("style");
+        style.id = "ac-datepicker-styles";
+        style.textContent = `
+            input[type="date"], input.ac-date-input {
+                color-scheme: dark;
+                cursor: pointer;
+            }
+            .ac-date-wrap {
+                position: relative;
+                display: flex;
+                align-items: center;
+                width: 100%;
+            }
+            .ac-date-wrap input {
+                padding-right: 40px !important;
+            }
+            .ac-cal-btn {
+                position: absolute;
+                right: 10px;
+                background: transparent;
+                border: none;
+                color: #ff6b00;
+                font-size: 16px;
+                cursor: pointer;
+                padding: 4px;
+                line-height: 1;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            .ac-cal-btn:hover {
+                color: #ff9447;
+            }
+            .ac-cal-popover {
+                position: fixed;
+                z-index: 10000;
+                background: #1b1b1b;
+                border: 1px solid #444;
+                border-radius: 10px;
+                padding: 16px;
+                width: 290px;
+                box-shadow: 0 16px 40px rgba(0,0,0,0.85);
+                color: white;
+                font-family: Arial, Helvetica, sans-serif;
+            }
+            .ac-cal-head {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 12px;
+            }
+            .ac-cal-head button {
+                background: #101010;
+                border: 1px solid #383838;
+                color: white;
+                width: 30px;
+                height: 30px;
+                border-radius: 5px;
+                cursor: pointer;
+                font-weight: bold;
+            }
+            .ac-cal-head button:hover {
+                border-color: #ff6b00;
+                color: #ff6b00;
+            }
+            .ac-cal-title {
+                font-size: 14px;
+                font-weight: bold;
+                color: white;
+            }
+            .ac-cal-grid {
+                display: grid;
+                grid-template-columns: repeat(7, 1fr);
+                gap: 4px;
+                text-align: center;
+            }
+            .ac-cal-dow {
+                font-size: 11px;
+                color: #888;
+                padding-bottom: 6px;
+                font-weight: bold;
+            }
+            .ac-cal-day {
+                padding: 7px 0;
+                font-size: 12px;
+                border-radius: 5px;
+                background: #121212;
+                border: 1px solid transparent;
+                color: #eee;
+                cursor: pointer;
+            }
+            .ac-cal-day:hover:not(:disabled) {
+                border-color: #ff6b00;
+                color: #ff6b00;
+            }
+            .ac-cal-day.selected {
+                background: #ff6b00;
+                color: white;
+                font-weight: bold;
+            }
+            .ac-cal-day.today {
+                border-color: #555;
+            }
+            .ac-cal-day:disabled {
+                opacity: 0.3;
+                cursor: not-allowed;
+            }
+            .ac-cal-foot {
+                display: flex;
+                justify-content: space-between;
+                margin-top: 12px;
+                padding-top: 10px;
+                border-top: 1px solid #2e2e2e;
+            }
+            .ac-cal-foot button {
+                background: transparent;
+                border: 1px solid #444;
+                color: #ccc;
+                padding: 5px 10px;
+                border-radius: 4px;
+                font-size: 11px;
+                cursor: pointer;
+            }
+            .ac-cal-foot button:hover {
+                border-color: #ff6b00;
+                color: white;
+            }
+        `;
+        document.head.appendChild(style);
+
+        let activePopover = null;
+        let activeInput = null;
+        let viewYear = new Date().getFullYear();
+        let viewMonth = new Date().getMonth();
+
+        function closePopover() {
+            if (activePopover) {
+                activePopover.remove();
+                activePopover = null;
+                activeInput = null;
+            }
+        }
+
+        function formatISO(y, m, d) {
+            return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        }
+
+        function parseISO(str) {
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((str || "").trim());
+            if (!m) return null;
+            const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+            const dt = new Date(y, mo, d);
+            if (dt.getFullYear() === y && dt.getMonth() === mo && dt.getDate() === d) return dt;
+            return null;
+        }
+
+        function renderCalendar() {
+            if (!activePopover || !activeInput) return;
+
+            const monthNames = [
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"
+            ];
+            const today = new Date();
+            const todayISO = formatISO(today.getFullYear(), today.getMonth(), today.getDate());
+            const selectedISO = activeInput.value;
+            const minISO = activeInput.dataset.min || activeInput.min || "";
+            const maxISO = activeInput.dataset.max || activeInput.max || "";
+
+            const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+            const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+            let cellsHtml = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+                .map(d => `<div class="ac-cal-dow">${d}</div>`).join("");
+
+            for (let i = 0; i < firstDay; i++) {
+                cellsHtml += `<div></div>`;
+            }
+
+            for (let day = 1; day <= daysInMonth; day++) {
+                const iso = formatISO(viewYear, viewMonth, day);
+                const isDisabled = (minISO && iso < minISO) || (maxISO && iso > maxISO);
+                const classes = ["ac-cal-day"];
+                if (iso === selectedISO) classes.push("selected");
+                if (iso === todayISO) classes.push("today");
+
+                cellsHtml += `<button type="button" class="${classes.join(" ")}" data-date="${iso}" ${isDisabled ? "disabled" : ""}>${day}</button>`;
+            }
+
+            activePopover.innerHTML = `
+                <div class="ac-cal-head">
+                    <button type="button" id="acCalPrev" title="Previous Month">‹</button>
+                    <div class="ac-cal-title">${monthNames[viewMonth]} ${viewYear}</div>
+                    <button type="button" id="acCalNext" title="Next Month">›</button>
+                </div>
+                <div class="ac-cal-grid">${cellsHtml}</div>
+                <div class="ac-cal-foot">
+                    <button type="button" id="acCalToday">Today</button>
+                    <button type="button" id="acCalClose">Close</button>
+                </div>
+            `;
+
+            activePopover.querySelector("#acCalPrev").onclick = (e) => {
+                e.stopPropagation();
+                viewMonth--;
+                if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+                renderCalendar();
+            };
+
+            activePopover.querySelector("#acCalNext").onclick = (e) => {
+                e.stopPropagation();
+                viewMonth++;
+                if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+                renderCalendar();
+            };
+
+            activePopover.querySelector("#acCalToday").onclick = (e) => {
+                e.stopPropagation();
+                if ((!minISO || todayISO >= minISO) && (!maxISO || todayISO <= maxISO)) {
+                    activeInput.value = todayISO;
+                    activeInput.dispatchEvent(new Event("input", { bubbles: true }));
+                    activeInput.dispatchEvent(new Event("change", { bubbles: true }));
+                    closePopover();
+                }
+            };
+
+            activePopover.querySelector("#acCalClose").onclick = (e) => {
+                e.stopPropagation();
+                closePopover();
+            };
+
+            activePopover.querySelectorAll(".ac-cal-day:not(:disabled)").forEach(btn => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    activeInput.value = btn.dataset.date;
+                    activeInput.dispatchEvent(new Event("input", { bubbles: true }));
+                    activeInput.dispatchEvent(new Event("change", { bubbles: true }));
+                    closePopover();
+                };
+            });
+        }
+
+        function openCalendarFor(input) {
+            if (activeInput === input && activePopover) return;
+            closePopover();
+            activeInput = input;
+
+            const parsed = parseISO(input.value) || new Date();
+            viewYear = parsed.getFullYear();
+            viewMonth = parsed.getMonth();
+
+            activePopover = document.createElement("div");
+            activePopover.className = "ac-cal-popover";
+            document.body.appendChild(activePopover);
+            renderCalendar();
+
+            const rect = input.getBoundingClientRect();
+            const popHeight = activePopover.offsetHeight || 310;
+            const popWidth = 290;
+
+            let top = rect.bottom + 6;
+            if (top + popHeight > window.innerHeight - 10) {
+                top = Math.max(10, rect.top - popHeight - 6);
+            }
+            let left = rect.left;
+            if (left + popWidth > window.innerWidth - 10) {
+                left = Math.max(10, window.innerWidth - popWidth - 10);
+            }
+
+            activePopover.style.top = top + "px";
+            activePopover.style.left = left + "px";
+        }
+
+        function enhanceDateInput(input) {
+            if (input.dataset.acEnhanced) return;
+            input.dataset.acEnhanced = "1";
+
+            if (input.min) input.dataset.min = input.min;
+            if (input.max) input.dataset.max = input.max;
+            input.type = "text";
+            input.classList.add("ac-date-input");
+            input.placeholder = input.placeholder || "YYYY-MM-DD";
+            input.maxLength = 10;
+            input.pattern = "\\d{4}-\\d{2}-\\d{2}";
+            input.title = "Select from calendar or type YYYY-MM-DD";
+
+            const wrapper = document.createElement("div");
+            wrapper.className = "ac-date-wrap";
+            input.parentNode.insertBefore(wrapper, input);
+            wrapper.appendChild(input);
+
+            const calBtn = document.createElement("button");
+            calBtn.type = "button";
+            calBtn.className = "ac-cal-btn";
+            calBtn.title = "Open Calendar";
+            calBtn.innerHTML = "📅";
+            wrapper.appendChild(calBtn);
+
+            input.addEventListener("input", () => {
+                const digits = input.value.replace(/[^\d]/g, "").slice(0, 8);
+                let formatted = digits;
+                if (digits.length > 4 && digits.length <= 6) {
+                    formatted = digits.slice(0, 4) + "-" + digits.slice(4);
+                } else if (digits.length > 6) {
+                    formatted = digits.slice(0, 4) + "-" + digits.slice(4, 6) + "-" + digits.slice(6);
+                }
+                if (input.value !== formatted) {
+                    input.value = formatted;
+                }
+                const parsed = parseISO(formatted);
+                if (parsed && activeInput === input) {
+                    viewYear = parsed.getFullYear();
+                    viewMonth = parsed.getMonth();
+                    renderCalendar();
+                }
+            });
+
+            input.addEventListener("click", (e) => {
+                e.stopPropagation();
+                openCalendarFor(input);
+            });
+
+            calBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                input.focus();
+                openCalendarFor(input);
+            });
+        }
+
+        function scanAndEnhance() {
+            document.querySelectorAll('input[type="date"]').forEach(enhanceDateInput);
+        }
+
+        document.addEventListener("click", (e) => {
+            if (activePopover && !activePopover.contains(e.target) && e.target !== activeInput) {
+                closePopover();
+            }
+        });
+
+        window.addEventListener("resize", closePopover);
+        window.addEventListener("scroll", closePopover, true);
+
+        scanAndEnhance();
+        const observer = new MutationObserver(scanAndEnhance);
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initDatePickers);
+    } else {
+        initDatePickers();
+    }
+
+
+    // Automatic Show / Hide Password Toggle Button Enhancer
+    function initPasswordToggles() {
+        if (document.getElementById("ac-pwd-toggle-styles")) return;
+        const style = document.createElement("style");
+        style.id = "ac-pwd-toggle-styles";
+        style.textContent = `
+            .ac-pwd-wrap {
+                position: relative;
+                display: flex;
+                align-items: center;
+                width: 100%;
+            }
+            .ac-pwd-wrap input {
+                padding-right: 68px !important;
+            }
+            .ac-pwd-toggle-btn {
+                position: absolute;
+                right: 10px;
+                background: #1f1f1f;
+                border: 1px solid #3d3d3d;
+                color: #ff6b00;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 4px 8px;
+                border-radius: 4px;
+                cursor: pointer;
+                line-height: 1.2;
+                letter-spacing: 0.3px;
+                transition: .15s;
+            }
+            .ac-pwd-toggle-btn:hover {
+                background: #ff6b00;
+                border-color: #ff6b00;
+                color: #ffffff;
+            }
+        `;
+        document.head.appendChild(style);
+
+        function enhancePasswordInput(input) {
+            if (input.dataset.acPwdEnhanced) return;
+            input.dataset.acPwdEnhanced = "1";
+
+            const wrapper = document.createElement("div");
+            wrapper.className = "ac-pwd-wrap";
+            // Preserve inline bottom margins on wrapper if the input had inline margin-bottom
+            if (input.style.marginBottom) {
+                wrapper.style.marginBottom = input.style.marginBottom;
+                input.style.marginBottom = "0";
+            }
+            input.parentNode.insertBefore(wrapper, input);
+            wrapper.appendChild(input);
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "ac-pwd-toggle-btn";
+            btn.textContent = "Show";
+            btn.setAttribute("aria-label", "Show password");
+            btn.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const isHidden = input.type === "password";
+                input.type = isHidden ? "text" : "password";
+                btn.textContent = isHidden ? "Hide" : "Show";
+                btn.setAttribute("aria-label", isHidden ? "Hide password" : "Show password");
+            });
+            wrapper.appendChild(btn);
+        }
+
+        function scanPasswords() {
+            document.querySelectorAll('input[type="password"]').forEach(enhancePasswordInput);
+        }
+
+        scanPasswords();
+        const observer = new MutationObserver(scanPasswords);
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initPasswordToggles);
+    } else {
+        initPasswordToggles();
+    }
+
+    return {
+        CONFIG,
+        WORKSHOP_ACCOUNTS,
+        validateEmail,
+        checkPasswordRules,
+        renderPasswordChecklistHTML,
+        getAdminData,
+        saveAdminData,
+        resetAdminData,
+        getServiceCenters,
+        getServicesForCenter,
+        getAllActiveServices,
+        getSession,
+        logout,
+        login,
+        workshopLogin,
+        register,
+        getBikes,
+        addBike,
+        updateBikeOdometer,
+        removeBike,
+        getBookings,
+        getAllSystemBookings,
+        createBooking,
+        completeBooking,
+        getReminders,
+        addReminder,
+        initHeader,
+        requireUser,
+        requireWorkshopOwner
+    };
+})();
+
+</script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root { --orange: #ff6b00; --bg: #101010; --panel: #1b1b1b; --muted: #aaa; --border: #333; }
+body { font-family: Arial, Helvetica, sans-serif; background: var(--bg); color: white; line-height: 1.6; }
+a { color: inherit; text-decoration: none; }
+header { background: #080808; border-bottom: 1px solid var(--border); padding: 16px 7%; display: flex; justify-content: space-between; align-items: center; gap: 20px; position: sticky; top: 0; z-index: 10; flex-wrap: wrap; }
+.logo { font-size: 26px; font-weight: 900; white-space: nowrap; }
+.logo span { color: var(--orange); }
+nav { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+nav a { color: #ddd; font-size: 14px; }
+nav a:hover, nav a.active { color: var(--orange); }
+.btn { display: inline-block; background: var(--orange); color: white; padding: 11px 16px; border: 1px solid var(--orange); border-radius: 5px; font-size: 14px; font-weight: bold; text-align: center; cursor: pointer; transition: .2s; }
+.btn:hover { background: #e85b00; border-color: #e85b00; }
+.btn-outline { background: transparent; border-color: #555; }
+.btn-outline:hover { background: white; color: #111; border-color: white; }
+.container { width: 88%; max-width: 1200px; margin: 40px auto 70px; }
+.eyebrow { color: var(--orange); font-size: 12px; font-weight: bold; letter-spacing: 3px; margin-bottom: 10px; }
+h1 { font-size: clamp(32px, 5vw, 46px); line-height: 1.2; margin-bottom: 12px; }
+.intro { color: var(--muted); max-width: 700px; margin-bottom: 28px; }
+
+/* ENHANCED SEARCH & FILTER BAR */
+.search-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 22px; margin-bottom: 26px; }
+.search-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+.filter-bottom-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 14px; align-items: end; }
+.field label { display: block; font-size: 12px; color: #ccc; margin-bottom: 6px; font-weight: bold; letter-spacing: 0.4px; }
+input, select { width: 100%; padding: 11px 12px; background: #101010; color: white; border: 1px solid #444; border-radius: 5px; font: inherit; font-size: 13px; }
+input:focus, select:focus { outline: none; border-color: var(--orange); }
+
+/* ACTIVE FILTER CHIPS */
+.active-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.filter-chip { display: inline-flex; align-items: center; gap: 6px; background: #291b10; border: 1px solid #6e3b17; color: #ffbe8e; padding: 5px 11px; border-radius: 20px; font-size: 12px; }
+.filter-chip button { background: none; border: none; color: #ffbe8e; font-weight: bold; cursor: pointer; font-size: 14px; line-height: 1; }
+.filter-chip button:hover { color: white; }
+
+.results-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 18px; flex-wrap: wrap; }
+.results-heading h2 { font-size: 22px; }
+.results-count { color: var(--muted); font-size: 13px; }
+.center-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.center-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; transition: transform .2s, border-color .2s; display: flex; flex-direction: column; }
+.center-card:hover { transform: translateY(-4px); border-color: #8b4b20; }
+.center-image { height: 180px; background-size: cover; background-position: center; border-bottom: 1px solid #333; position: relative; }
+.center-image::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, rgba(27,27,27,0.85)); }
+.price-badge { position: absolute; top: 12px; right: 12px; z-index: 2; background: rgba(16,16,16,0.9); border: 1px solid #444; color: #ffbe8e; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: bold; }
+.center-content { padding: 20px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+.center-content h3 { font-size: 20px; margin-bottom: 7px; }
+.location { color: var(--muted); font-size: 13px; margin-bottom: 13px; }
+.meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 15px; font-size: 12px; }
+.rating { color: #ffc16a; font-weight: bold; }
+.status-open { color: #8be3a4; }
+.status-busy { color: #ffb870; }
+.tags { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 18px; }
+.tag { font-size: 11px; color: #ddd; background: #292929; border: 1px solid #393939; border-radius: 20px; padding: 5px 9px; }
+.card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.card-actions a { font-size: 12px; padding: 11px 8px; }
+.empty { display: none; text-align: center; padding: 40px 20px; background: var(--panel); border: 1px dashed #555; border-radius: 10px; color: var(--muted); margin-top: 15px; }
+.empty h3 { color: white; margin-bottom: 8px; }
+footer { background: #080808; border-top: 1px solid var(--border); padding: 28px 7%; display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
+footer p { color: #999; font-size: 13px; }
+.footer-links { display: flex; gap: 18px; flex-wrap: wrap; }
+.footer-links a { color: #bbb; font-size: 13px; }
+@media (max-width: 950px) {
+    .search-grid { grid-template-columns: 1fr 1fr; }
+    .filter-bottom-row { grid-template-columns: 1fr 1fr; }
+    .center-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+    .search-grid, .filter-bottom-row, .center-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<style id="ac-liquid-glass-theme">
+:root {
+    --orange: #ff7a1a;
+    --bg: #070b14;
+    --panel: rgba(255, 255, 255, 0.065);
+    --card: rgba(255, 255, 255, 0.065);
+    --muted: rgba(235, 242, 255, 0.66);
+    --white: #f8fbff;
+    --border: rgba(255, 255, 255, 0.16);
+    --glass-highlight: rgba(255, 255, 255, 0.28);
+    --glass-shadow: 0 20px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+    background:
+        radial-gradient(circle at 12% 14%, rgba(255, 115, 29, 0.22) 0%, transparent 38%),
+        radial-gradient(circle at 86% 18%, rgba(56, 142, 255, 0.20) 0%, transparent 42%),
+        radial-gradient(circle at 52% 88%, rgba(124, 92, 255, 0.16) 0%, transparent 46%),
+        linear-gradient(155deg, #060911 0%, #0b1120 48%, #070a12 100%) !important;
+    background-attachment: fixed !important;
+    color: var(--white) !important;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Sticky Liquid Glass Top Navigation Bar */
+header {
+    background: rgba(14, 19, 32, 0.52) !important;
+    backdrop-filter: blur(28px) saturate(185%) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.38), inset 0 -1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+header nav a {
+    padding: 6px 12px;
+    border-radius: 999px;
+    transition: all 0.22s ease;
+}
+
+header nav a:hover,
+header nav a.active {
+    background: rgba(255, 255, 255, 0.11);
+    color: #ff9447 !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Translucent Liquid Glass Surfaces & Cards */
+.panel,
+.stat-card,
+.kpi-card,
+.quick-card,
+.service-card,
+.center-card,
+.center-mini,
+.maintenance-card,
+.search-panel,
+.login-card,
+.bike-card,
+.bike-banner,
+.metric-card,
+.summary-box,
+.tracker-card,
+.booking-panel,
+.empty,
+.empty-box,
+.empty-state,
+.empty-container,
+.tab-panel {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.105) 0%, rgba(255, 255, 255, 0.045) 100%) !important;
+    backdrop-filter: blur(26px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(26px) saturate(180%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.17) !important;
+    border-radius: 20px !important;
+    box-shadow: var(--glass-shadow) !important;
+}
+
+.quick-card:hover,
+.service-card:hover,
+.center-card:hover,
+.center-mini:hover {
+    border-color: rgba(255, 145, 65, 0.55) !important;
+    box-shadow: 0 24px 52px rgba(0, 0, 0, 0.6), 0 0 28px rgba(255, 115, 29, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+}
+
+/* Nested Inner Glass Wells */
+.summary,
+.receipt-box,
+.report-box,
+.vehicle-item,
+.slot-item,
+.doc-item,
+.step,
+.reminder-item,
+.empty-note,
+.bike-image {
+    background: rgba(255, 255, 255, 0.055) !important;
+    backdrop-filter: blur(18px) saturate(160%) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    border-radius: 14px !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15) !important;
+}
+
+.reminder-item {
+    border-left: 4px solid var(--orange) !important;
+}
+
+.booking-banner {
+    background: linear-gradient(135deg, rgba(255, 115, 29, 0.20) 0%, rgba(255, 255, 255, 0.06) 100%) !important;
+    backdrop-filter: blur(26px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(26px) saturate(180%) !important;
+    border: 1px solid rgba(255, 150, 75, 0.32) !important;
+    border-left: 5px solid var(--orange) !important;
+    border-radius: 22px !important;
+    box-shadow: var(--glass-shadow) !important;
+}
+
+.hero {
+    border-radius: 24px !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65) !important;
+}
+
+section.hero#home {
+    border-radius: 0 0 32px 32px !important;
+    border-top: none !important;
+    border-left: none !important;
+    border-right: none !important;
+}
+
+/* Liquid Glass Pill Buttons & Tabs */
+.btn,
+button[type="submit"],
+.btn-link {
+    background: linear-gradient(180deg, rgba(255, 132, 42, 0.92) 0%, rgba(232, 91, 0, 0.88) 100%) !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+    border: 1px solid rgba(255, 200, 155, 0.45) !important;
+    border-radius: 999px !important;
+    box-shadow: 0 8px 22px rgba(255, 107, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.42) !important;
+    color: #ffffff !important;
+    transition: all 0.22s ease !important;
+}
+
+.btn:hover,
+button[type="submit"]:hover,
+.btn-link:hover {
+    background: linear-gradient(180deg, rgba(255, 148, 66, 0.98) 0%, rgba(242, 98, 5, 0.94) 100%) !important;
+    transform: translateY(-2px);
+    box-shadow: 0 12px 28px rgba(255, 107, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+}
+
+.btn-outline,
+.outline-btn,
+button.secondary,
+.tab-btn {
+    background: rgba(255, 255, 255, 0.08) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.20) !important;
+    border-radius: 999px !important;
+    color: #f4f7ff !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+.btn-outline:hover,
+.outline-btn:hover,
+button.secondary:hover,
+.tab-btn:hover {
+    background: rgba(255, 255, 255, 0.20) !important;
+    border-color: rgba(255, 255, 255, 0.42) !important;
+    color: #ffffff !important;
+}
+
+.tab-btn.active {
+    background: linear-gradient(180deg, rgba(255, 132, 42, 0.94) 0%, rgba(232, 91, 0, 0.90) 100%) !important;
+    border-color: rgba(255, 200, 155, 0.5) !important;
+    color: #ffffff !important;
+}
+
+.btn-danger {
+    background: rgba(220, 53, 69, 0.18) !important;
+    border: 1px solid rgba(255, 110, 125, 0.38) !important;
+    border-radius: 999px !important;
+    color: #ffb3ba !important;
+}
+
+.btn-danger:hover {
+    background: rgba(220, 53, 69, 0.75) !important;
+    color: #ffffff !important;
+}
+
+.slot-btn {
+    background: rgba(255, 255, 255, 0.07) !important;
+    backdrop-filter: blur(14px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    border-radius: 14px !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+
+.slot-btn:hover {
+    background: rgba(255, 122, 26, 0.20) !important;
+    border-color: rgba(255, 145, 65, 0.6) !important;
+}
+
+/* Liquid Glass Inputs, Selects & Textareas */
+input,
+select,
+textarea,
+.status-select {
+    background: rgba(10, 15, 28, 0.52) !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.18) !important;
+    border-radius: 12px !important;
+    color: #ffffff !important;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 -1px 0 rgba(255, 255, 255, 0.08) !important;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+}
+
+input:focus,
+select:focus,
+textarea:focus,
+.status-select:focus {
+    border-color: rgba(255, 138, 52, 0.85) !important;
+    box-shadow: 0 0 0 3px rgba(255, 122, 26, 0.22), inset 0 1px 2px rgba(0, 0, 0, 0.3) !important;
+}
+
+select option {
+    background: #101726;
+    color: #ffffff;
+}
+
+/* Liquid Glass Modals & Popovers */
+dialog,
+.ac-cal-popover {
+    background: rgba(20, 27, 45, 0.74) !important;
+    backdrop-filter: blur(34px) saturate(190%) !important;
+    -webkit-backdrop-filter: blur(34px) saturate(190%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.24) !important;
+    border-radius: 24px !important;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
+    color: #ffffff !important;
+}
+
+dialog::backdrop {
+    background: rgba(4, 7, 15, 0.65) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+}
+
+.ac-cal-day {
+    background: rgba(255, 255, 255, 0.07) !important;
+    border-radius: 10px !important;
+}
+
+.ac-cal-day.selected {
+    background: var(--orange) !important;
+}
+
+.ac-pwd-toggle-btn {
+    background: rgba(255, 255, 255, 0.12) !important;
+    backdrop-filter: blur(10px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    border-radius: 999px !important;
+}
+
+/* Glass Tables, Badges & Tags */
+th, td {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10) !important;
+}
+
+.tag,
+.ws-pill,
+.filter-chip,
+.price-badge {
+    background: rgba(255, 255, 255, 0.10) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.18) !important;
+    border-radius: 999px !important;
+}
+
+.badge-ok,
+.pill-valid,
+.popup-badge {
+    background: rgba(46, 213, 115, 0.18) !important;
+    backdrop-filter: blur(10px) !important;
+    border: 1px solid rgba(110, 235, 160, 0.38) !important;
+    border-radius: 999px !important;
+}
+
+.badge-warn {
+    background: rgba(255, 165, 2, 0.18) !important;
+    backdrop-filter: blur(10px) !important;
+    border: 1px solid rgba(255, 195, 90, 0.38) !important;
+    border-radius: 999px !important;
+}
+
+.status-badge {
+    background: rgba(56, 152, 255, 0.20) !important;
+    backdrop-filter: blur(10px) !important;
+    border: 1px solid rgba(124, 192, 255, 0.40) !important;
+    border-radius: 999px !important;
+}
+
+.note,
+.notice-msg {
+    background: rgba(255, 140, 40, 0.14) !important;
+    backdrop-filter: blur(14px) !important;
+    border: 1px solid rgba(255, 170, 95, 0.30) !important;
+    border-radius: 14px !important;
+}
+
+.error-msg {
+    background: rgba(255, 71, 87, 0.16) !important;
+    backdrop-filter: blur(14px) !important;
+    border: 1px solid rgba(255, 120, 132, 0.35) !important;
+    border-radius: 14px !important;
+}
+
+.toast {
+    background: rgba(46, 213, 115, 0.16) !important;
+    backdrop-filter: blur(14px) !important;
+    border: 1px solid rgba(110, 235, 160, 0.35) !important;
+    border-radius: 14px !important;
+}
+
+/* Liquid Glass Footer */
+footer {
+    background: rgba(10, 15, 26, 0.58) !important;
+    backdrop-filter: blur(24px) saturate(175%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(175%) !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Auth Overlay Popups in iOS Liquid Glass */
+#acAuthOverlay,
+#acWorkshopAuthOverlay {
+    background: rgba(5, 8, 16, 0.65) !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+}
+
+#acAuthOverlay > div,
+#acWorkshopAuthOverlay > div {
+    background: linear-gradient(145deg, rgba(28, 36, 58, 0.78), rgba(16, 22, 38, 0.72)) !important;
+    backdrop-filter: blur(34px) saturate(190%) !important;
+    -webkit-backdrop-filter: blur(34px) saturate(190%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.24) !important;
+    border-radius: 26px !important;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
+}
+</style>
+
+</head>
+<body>
+
+<header>
+    <a href="index.html" class="logo">AUTO<span>CARE</span></a>
+    <nav>
+        <a href="index.html">Home</a>
+        <a href="vehicles.html">My Bikes</a>
+        <a href="service-centers.html" class="active">Service Centers</a>
+        <a href="vehicle-details.html">Bike Details</a>
+        <a href="owner-dashboard.html">Owner Dashboard</a>
+    </nav>
+    <div id="headerAuth" style="display:flex; gap:10px; align-items:center;"></div>
+</header>
+
+<main class="container">
+    <div class="eyebrow">FIND YOUR WORKSHOP</div>
+    <h1>Motorcycle Service Centers</h1>
+    <p class="intro">Filter workshops by center name, area/location, service package, rating, slot availability, or sort order.</p>
+
+    <!-- MULTI-CRITERIA SEARCH & FILTER PANEL -->
+    <section class="search-panel">
+        <div class="search-grid">
+            <div class="field">
+                <label for="searchName">Search by Workshop Name</label>
+                <input type="search" id="searchName" placeholder="e.g. Speed Motors, Rev Zone, Rider...">
+            </div>
+
+            <div class="field">
+                <label for="locationFilter">Filter by Location</label>
+                <select id="locationFilter">
+                    <option value="">All Locations</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="serviceFilter">Filter by Service</label>
+                <select id="serviceFilter">
+                    <option value="">All Services</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="filter-bottom-row">
+            <div class="field">
+                <label for="ratingFilter">Filter by Rating</label>
+                <select id="ratingFilter">
+                    <option value="0">All Ratings</option>
+                    <option value="4.8">★ 4.8 & above</option>
+                    <option value="4.6">★ 4.6 & above</option>
+                    <option value="4.5">★ 4.5 & above</option>
+                    <option value="4.0">★ 4.0 & above</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="availabilityFilter">Filter by Availability</label>
+                <select id="availabilityFilter">
+                    <option value="">All Availability</option>
+                    <option value="available">Slots Available Today</option>
+                    <option value="limited">Limited Slots Today</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="sortBy">Sort Workshops By</label>
+                <select id="sortBy">
+                    <option value="rating-desc">Highest Rated First</option>
+                    <option value="name-asc">Name (A → Z)</option>
+                    <option value="name-desc">Name (Z → A)</option>
+                    <option value="price-asc">Lowest Starting Price</option>
+                </select>
+            </div>
+
+            <div>
+                <button type="button" class="btn btn-outline" id="resetButton" style="width:100%;">Reset All</button>
+            </div>
+        </div>
+
+        <div class="active-filters" id="activeFilters"></div>
+    </section>
+
+    <div class="results-heading">
+        <h2>Available Workshops</h2>
+        <span class="results-count" id="resultsCount"></span>
+    </div>
+
+    <section class="center-grid" id="centerGrid"></section>
+
+    <div class="empty" id="emptyMessage">
+        <h3>No matching service centers found</h3>
+        <p style="margin-bottom:16px;">Try clearing one or more filters to see all available workshops.</p>
+        <button type="button" class="btn" onclick="document.getElementById('resetButton').click()">Clear All Filters</button>
+    </div>
+</main>
+
+<footer>
+    <a href="index.html" class="logo">AUTO<span>CARE</span></a>
+    <p>© 2026 AutoCare | Motorcycle Service Management</p>
+    <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="vehicles.html">My Bikes</a>
+        <a href="vehicle-details.html">Bike Details</a>
+        <a href="book-service.html">Book Service</a>
+    </div>
+</footer>
+
+<script>
+AutoCare.initHeader();
+
+const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=900&q=80";
+
+const searchNameInput = document.getElementById("searchName");
+const locationFilter = document.getElementById("locationFilter");
+const serviceFilter = document.getElementById("serviceFilter");
+const ratingFilter = document.getElementById("ratingFilter");
+const availabilityFilter = document.getElementById("availabilityFilter");
+const sortBySelect = document.getElementById("sortBy");
+const activeFiltersEl = document.getElementById("activeFilters");
+const centerGrid = document.getElementById("centerGrid");
+const resultsCount = document.getElementById("resultsCount");
+const emptyMessage = document.getElementById("emptyMessage");
+
+function populateDropdowns() {
+    const centers = AutoCare.getServiceCenters();
+    const uniqueLocations = Array.from(new Set(centers.map(c => c.location.trim())));
+    locationFilter.innerHTML = `<option value="">All Locations (${uniqueLocations.length})</option>` +
+        uniqueLocations.map(loc => `<option value="${loc.toLowerCase()}">${loc}</option>`).join("");
+
+    const allServices = AutoCare.getAllActiveServices();
+    const uniqueServices = Array.from(new Set(allServices.map(s => s.name.trim())));
+    serviceFilter.innerHTML = `<option value="">All Services (${uniqueServices.length})</option>` +
+        uniqueServices.map(srv => `<option value="${srv.toLowerCase()}">${srv}</option>`).join("");
+}
+
+function getStartingPrice(centerName) {
+    const srvs = AutoCare.getServicesForCenter(centerName);
+    const prices = srvs.map(s => Number(s.price)).filter(p => p > 0);
+    return prices.length > 0 ? Math.min(...prices) : 500;
+}
+
+function renderActiveChips() {
+    const chips = [];
+    if (searchNameInput.value.trim()) {
+        chips.push({ label: `Name: "${searchNameInput.value.trim()}"`, clear: () => { searchNameInput.value = ""; } });
+    }
+    if (locationFilter.value) {
+        chips.push({ label: `Location: ${locationFilter.options[locationFilter.selectedIndex].text}`, clear: () => { locationFilter.value = ""; } });
+    }
+    if (serviceFilter.value) {
+        chips.push({ label: `Service: ${serviceFilter.options[serviceFilter.selectedIndex].text}`, clear: () => { serviceFilter.value = ""; } });
+    }
+    if (Number(ratingFilter.value) > 0) {
+        chips.push({ label: `Rating: ★ ${ratingFilter.value}+`, clear: () => { ratingFilter.value = "0"; } });
+    }
+    if (availabilityFilter.value) {
+        chips.push({ label: `Availability: ${availabilityFilter.options[availabilityFilter.selectedIndex].text}`, clear: () => { availabilityFilter.value = ""; } });
+    }
+
+    activeFiltersEl.replaceChildren();
+    chips.forEach(ch => {
+        const span = document.createElement("span");
+        span.className = "filter-chip";
+        span.innerHTML = `${ch.label} <button type="button" title="Remove filter">&times;</button>`;
+        span.querySelector("button").onclick = () => {
+            ch.clear();
+            renderCenters();
+        };
+        activeFiltersEl.appendChild(span);
+    });
+}
+
+function renderCenters() {
+    const centers = AutoCare.getServiceCenters();
+    const nameTerm = searchNameInput.value.trim().toLowerCase();
+    const selectedLoc = locationFilter.value;
+    const selectedService = serviceFilter.value;
+    const minRating = Number(ratingFilter.value) || 0;
+    const selectedAvail = availabilityFilter.value;
+    const sortMode = sortBySelect.value;
+
+    let filtered = centers.filter(c => {
+        const centerServices = AutoCare.getServicesForCenter(c.name);
+        const serviceNamesLower = centerServices.map(s => s.name.toLowerCase());
+        const rating = Number(c.rating) || 4.5;
+        const avail = c.availability || "available";
+
+        const matchesName = !nameTerm || c.name.toLowerCase().includes(nameTerm);
+        const matchesLoc = !selectedLoc || c.location.toLowerCase().includes(selectedLoc);
+        const matchesService = !selectedService || serviceNamesLower.some(sn => sn.includes(selectedService));
+        const matchesRating = rating >= minRating;
+        const matchesAvail = !selectedAvail || avail === selectedAvail;
+
+        return matchesName && matchesLoc && matchesService && matchesRating && matchesAvail;
+    });
+
+    // Sort results
+    filtered.sort((a, b) => {
+        if (sortMode === "rating-desc") return (Number(b.rating) || 0) - (Number(a.rating) || 0);
+        if (sortMode === "name-asc") return a.name.localeCompare(b.name);
+        if (sortMode === "name-desc") return b.name.localeCompare(a.name);
+        if (sortMode === "price-asc") return getStartingPrice(a.name) - getStartingPrice(b.name);
+        return 0;
+    });
+
+    renderActiveChips();
+    centerGrid.replaceChildren();
+
+    filtered.forEach(c => {
+        const centerServices = AutoCare.getServicesForCenter(c.name);
+        const avail = c.availability || "available";
+        const startPrice = getStartingPrice(c.name);
+        const tagsHtml = centerServices.slice(0, 3).map(s => `<span class="tag">${s.name}</span>`).join("");
+
+        const card = document.createElement("article");
+        card.className = "center-card";
+        card.innerHTML = `
+            <div class="center-image" style="background-image: url('${c.image || FALLBACK_IMAGE}');">
+                <span class="price-badge">From ₹${startPrice.toLocaleString("en-IN")}</span>
+            </div>
+            <div class="center-content">
+                <div>
+                    <h3>${c.name}</h3>
+                    <p class="location">📍 ${c.location}</p>
+                    <div class="meta">
+                        <span class="rating">★ ${c.rating} / 5</span>
+                        <span class="${avail === 'limited' ? 'status-busy' : 'status-open'}">
+                            ${avail === 'limited' ? '● Limited Slots Today' : '● Slots Available Today'}
+                        </span>
+                    </div>
+                    <div class="tags">${tagsHtml || '<span class="tag">General Service</span>'}</div>
+                </div>
+                <div class="card-actions">
+                    <a href="service-center-details.html?center=${encodeURIComponent(c.name)}" class="btn">View Details</a>
+                    <a href="book-service.html?center=${encodeURIComponent(c.name)}" class="btn btn-outline">Book Service</a>
+                </div>
+            </div>
+        `;
+        centerGrid.appendChild(card);
+    });
+
+    resultsCount.textContent = filtered.length + (filtered.length === 1 ? " workshop found" : " workshops found");
+    emptyMessage.style.display = filtered.length === 0 ? "block" : "none";
+}
+
+searchNameInput.addEventListener("input", renderCenters);
+locationFilter.addEventListener("change", renderCenters);
+serviceFilter.addEventListener("change", renderCenters);
+ratingFilter.addEventListener("change", renderCenters);
+availabilityFilter.addEventListener("change", renderCenters);
+sortBySelect.addEventListener("change", renderCenters);
+
+document.getElementById("resetButton").addEventListener("click", function () {
+    searchNameInput.value = "";
+    locationFilter.value = "";
+    serviceFilter.value = "";
+    ratingFilter.value = "0";
+    availabilityFilter.value = "";
+    sortBySelect.value = "rating-desc";
+    renderCenters();
+});
+
+populateDropdowns();
+renderCenters();
+</script>
+</body>
+</html>
